@@ -120,3 +120,33 @@ export function auditIcebergManifestList(manifests, currentSnapshotId) {
     bloatedManifests: bloated,
   };
 }
+
+// GCS HNS coexisting file/folder name collision & precedence resolver (mirrors fsspec/gcsfs#1244)
+export function auditGcsHnsCollisions(entries) {
+  const byName = new Map();
+  for (const e of Array.isArray(entries) ? entries : []) {
+    const name = String(e.name || "").replace(/\/+$/, "");
+    if (!name) continue;
+    const type = String(e.type || "file").toLowerCase();
+    const isMarker = Boolean(e.directory_marker);
+    if (!byName.has(name)) byName.set(name, []);
+    byName.get(name).push({ name, type, isMarker });
+  }
+  const collisions = [];
+  const resolved = {};
+  for (const [name, list] of byName.entries()) {
+    const types = new Set(list.map((x) => x.type));
+    if (types.has("file") && types.has("directory")) {
+      collisions.push(name);
+    }
+    const realFile = list.find((x) => x.type === "file" && !x.isMarker);
+    const dirEntry = list.find((x) => x.type === "directory");
+    resolved[name] = realFile ? "file" : (dirEntry ? "directory" : list[0].type);
+  }
+  return {
+    checkedPaths: byName.size,
+    collisionCount: collisions.length,
+    collisions,
+    resolvedTypes: resolved,
+  };
+}
