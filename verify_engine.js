@@ -584,9 +584,9 @@ console.log("\n--- TEST SUITE 19: MCP OAuth 2.1 Confused-Deputy & KV Prefix-Cach
   const sys = ["s0", "s1", "s2", "s3"];
   const reqs = Array.from({ length: 6 }, (_, i) => [...sys, `u${i}`]);
   const kv = simulateKvPrefixCache(reqs, { capacityBlocks: 64 });
-  const diverged = simulateKvPrefixCache([["a", "b", "c"], ["x", "b", "c"]], { capacityBlocks: 3 });
+  const diverged = simulateKvPrefixCache([["a", "b", "c"], ["x", "b", "c"], ["y", "z"]], { capacityBlocks: 3 });
   assert(kv.hitBlocks === 20 && kv.ttftSpeedupX > 2.5, "Shared 4-block system prompt yields 20/30 KV hits and >2.5x TTFT speedup");
-  assert(diverged.hitBlocks === 0 && diverged.evictions >= 2, "Prefix divergence blocks trailing KV reuse and counts LRU evictions");
+  assert(diverged.hitBlocks === 0 && diverged.evictions === 3, "Prefix divergence blocks trailing KV reuse and counts exact LRU evictions");
 }
 
 console.log("\n================================================================================");
