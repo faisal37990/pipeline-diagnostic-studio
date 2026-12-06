@@ -25,8 +25,10 @@ import {
   auditHivePartitionValues,
   auditIcebergManifestList,
   auditKvCacheQuantization,
+  auditLongContextNeedle,
   auditMoeRouting,
   auditMultiStageDockerfile,
+  auditNcclAllReduce,
   auditRoacheGci,
   auditToolDagSchedule,
   checkSnowflakeTypeEvolution,
@@ -530,6 +532,25 @@ console.log("\n--- TEST SUITE 17: Computer-Use Retina DPR & Flink Watermark Audi
   );
   assert(wmRep.onTime === 4 && wmRep.lateRecovered === 1 && wmRep.dropped === 1, "Classifies on-time, allowed-lateness side-output, and dropped events exactly");
   assert(wmRep.finalWatermarkS === 95 && Math.abs(wmRep.completenessPct - 83.33) < 0.05, "Computes exact final watermark (95s) and 83.33% completeness");
+}
+
+// -----------------------------------------------------------------------------
+// TEST SUITE 18: LONG-CONTEXT LOST-IN-THE-MIDDLE & NCCL ALLREDUCE AUDITORS
+// -----------------------------------------------------------------------------
+console.log("\n--- TEST SUITE 18: Long-Context Lost-in-the-Middle & NCCL AllReduce Auditors ---");
+{
+  const lc = auditLongContextNeedle({
+    depthScores: [[0.05, 1.0], [0.15, 0.98], [0.45, 0.50], [0.55, 0.46], [0.85, 0.96], [0.95, 1.0]],
+    lengthScores: { 4096: 0.98, 8192: 0.95, 16384: 0.91, 32768: 0.88, 65536: 0.72, 131072: 0.50 },
+    claimedContext: 131072,
+  });
+  assert(lc.uShapedDegradation === true && lc.lostInMiddleDropPct > 45, "Detects severe >45% Lost-in-the-Middle recall drop");
+  assert(lc.effectiveContext === 32768 && lc.effectiveRatioPct === 25, "Pinpoints 32k RULER effective context (25% of claimed 128k)");
+
+  const small = auditNcclAllReduce({ worldSize: 128, messageMb: 0.25, linkBwGbS: 50 });
+  const large = auditNcclAllReduce({ worldSize: 128, messageMb: 256, linkBwGbS: 50 });
+  assert(small.fasterAlgorithm === "tree" && small.treeTimeMs < small.ringTimeMs, "Double-Binary-Tree beats Ring on 256 KB messages across 128 GPUs");
+  assert(large.fasterAlgorithm === "ring" && large.sharpSpeedupX > 2.0, "Ring wins on 256 MB tensors while NVSwitch SHARP achieves >2x speedup");
 }
 
 console.log("\n================================================================================");
