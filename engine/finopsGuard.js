@@ -575,3 +575,69 @@ export function auditNcclAllReduce({ worldSize = 128, messageMb = 256, linkBwGbS
     busBwGbS: Number(busBw.toFixed(2)),
   };
 }
+
+// MCP OAuth 2.1, RFC 8707 audience binding & confused-deputy auditor (mirrors mcpeval v1.3.0)
+export function auditMcpOAuth21(cfg = {}) {
+  const findings = [];
+  const uri = String(cfg.serverUri || "").replace(/\/+$/, "");
+  const pkce = String(cfg.pkceMethod || "none").toUpperCase();
+  if (pkce !== "S256") findings.push("OAUTH_PKCE_S256");
+  const auds = (cfg.acceptedAudiences || []).map((a) => String(a).replace(/\/+$/, ""));
+  if (!uri || auds.length === 0 || auds.some((a) => a !== uri)) findings.push("OAUTH_RESOURCE_BINDING");
+  if (cfg.forwardClientTokenUpstream) findings.push("OAUTH_TOKEN_PASSTHROUGH");
+  if (cfg.actsAsOAuthProxy && cfg.perClientConsentEnforced === false) findings.push("OAUTH_CONFUSED_DEPUTY_CONSENT");
+  const wildcards = new Set(["*", "admin", "admin:*", "root", "all"]);
+  if ((cfg.scopes || []).some((s) => wildcards.has(String(s).toLowerCase()) || String(s).endsWith(":*"))) {
+    findings.push("OAUTH_WILDCARD_SCOPE");
+  }
+  return {
+    passed: findings.length === 0,
+    violationCount: findings.length,
+    rules: findings,
+  };
+}
+
+// RadixAttention / Automatic Prefix Caching KV-block hit-rate & TTFT simulator (mirrors slobench v1.3.0)
+export function simulateKvPrefixCache(
+  requests,
+  { capacityBlocks = 128, tokensPerBlock = 16, prefillTokPerSec = 12000, lookupMsPerBlock = 0.02 } = {}
+) {
+  const lru = new Map();
+  let totalBlocks = 0;
+  let hitBlocks = 0;
+  let evictions = 0;
+  for (const blocks of requests) {
+    let prefixAlive = true;
+    for (const blk of blocks) {
+      totalBlocks++;
+      if (prefixAlive && lru.has(blk)) {
+        hitBlocks++;
+        lru.delete(blk);
+        lru.set(blk, true);
+      } else {
+        prefixAlive = false;
+        if (lru.has(blk)) {
+          lru.delete(blk);
+          lru.set(blk, true);
+        } else {
+          if (lru.size >= capacityBlocks) {
+            const oldestKey = lru.keys().next().value;
+            lru.delete(oldestKey);
+            evictions++;
+          }
+          lru.set(blk, true);
+        }
+      }
+    }
+  }
+  const missBlocks = totalBlocks - hitBlocks;
+  const baselineMs = ((totalBlocks * tokensPerBlock) / prefillTokPerSec) * 1000;
+  const cachedMs = ((missBlocks * tokensPerBlock) / prefillTokPerSec) * 1000 + hitBlocks * lookupMsPerBlock;
+  return {
+    totalBlocks,
+    hitBlocks,
+    evictions,
+    blockHitRatePct: Number(((hitBlocks / Math.max(totalBlocks, 1)) * 100).toFixed(2)),
+    ttftSpeedupX: Number((baselineMs / Math.max(cachedMs, 1e-6)).toFixed(2)),
+  };
+}
