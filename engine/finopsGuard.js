@@ -394,3 +394,43 @@ export function auditRoacheGci({ fFine, fMedium, fCoarse, ratio = 2.0, safetyFac
     inAsymptoticRange: asymptoticRatio >= 0.90 && asymptoticRatio <= 1.10,
   };
 }
+
+// CUDA Tensor Core GEMM roofline & CTA wave-quantization auditor (mirrors tcbench)
+export function auditCudaGemmWaveQuantization({ m = 4096, n = 4096, k = 4096, tileM = 128, tileN = 128, smCount = 132, peakTflops = 1979.0, hbmBwGbS = 3350.0, bytesPerElem = 1.0 } = {}) {
+  const flops = 2 * m * n * k;
+  const bytes = (m * k + k * n + m * n) * bytesPerElem;
+  const ai = flops / bytes;
+  const ridge = peakTflops / (hbmBwGbS / 1000.0);
+  const rooflineTflops = ai >= ridge ? peakTflops : ai * (hbmBwGbS / 1000.0);
+  const ctas = Math.ceil(m / tileM) * Math.ceil(n / tileN);
+  const waves = Math.ceil(ctas / smCount);
+  const waveEfficiency = ctas / (waves * smCount);
+  return {
+    regime: ai >= ridge ? "compute_bound" : "memory_bound",
+    arithmeticIntensity: Number(ai.toFixed(2)),
+    ridgePoint: Number(ridge.toFixed(2)),
+    totalCtas: ctas,
+    waves,
+    waveEfficiency: Number(waveEfficiency.toFixed(4)),
+    waveAdjustedTflops: Number((rooflineTflops * waveEfficiency).toFixed(2)),
+  };
+}
+
+// 3D distributed training ZeRO/FSDP memory & Interleaved 1F1B bubble auditor (mirrors parabench)
+export function auditDistributed3dParallelism({ paramsBillions = 70, dp = 8, tp = 8, pp = 2, zeroStage = 3, gpuHbmGb = 80, microbatches = 32, virtualChunks = 4 } = {}) {
+  const shard = (paramsBillions * 1e9) / (tp * pp);
+  const gib = Math.pow(1024, 3);
+  const weightsGb = (shard * 2 / (zeroStage >= 3 ? dp : 1)) / gib;
+  const gradsGb = (shard * 2 / (zeroStage >= 2 ? dp : 1)) / gib;
+  const optGb = (shard * 12 / (zeroStage >= 1 ? dp : 1)) / gib;
+  const modelStateGb = weightsGb + gradsGb + optGb;
+  const bubble1f1b = (pp - 1) / (microbatches + pp - 1);
+  const bubbleInterleaved = (pp - 1) / (virtualChunks * microbatches + pp - 1);
+  return {
+    totalGpus: dp * tp * pp,
+    modelStateGb: Number(modelStateGb.toFixed(3)),
+    fitsHbm: modelStateGb < gpuHbmGb * 0.85,
+    bubble1f1bPct: Number((bubble1f1b * 100).toFixed(2)),
+    bubbleInterleavedPct: Number((bubbleInterleaved * 100).toFixed(2)),
+  };
+}
