@@ -150,3 +150,82 @@ export function auditGcsHnsCollisions(entries) {
     resolvedTypes: resolved,
   };
 }
+
+// Multi-stage Python Dockerfile CVE & bloat auditor (mirrors dask/dask-kubernetes#982)
+export function auditMultiStageDockerfile(dockerfileText) {
+  const lines = String(dockerfileText || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#"));
+
+  const stages = [];
+  let current = null;
+  for (const line of lines) {
+    const m = line.match(/^FROM\s+([^\s]+)(?:\s+AS\s+([^\s]+))?/i);
+    if (m) {
+      current = { baseImage: m[1], alias: m[2] || null, commands: [] };
+      stages.push(current);
+    } else if (current) {
+      current.commands.push(line);
+    }
+  }
+
+  const findings = [];
+  const runtime = stages.length > 0 ? stages[stages.length - 1] : null;
+  if (!runtime) {
+    return { passed: false, stageCount: 0, runtimeBase: null, findings: [{ code: "NO_FROM", severity: "CRITICAL", message: "No FROM instruction found." }] };
+  }
+
+  const baseLower = runtime.baseImage.toLowerCase();
+  if (/^python:\d+(\.\d+)?(-bookworm|-bullseye|-trixie)?$/.test(baseLower)) {
+    findings.push({
+      code: "FULL_PYTHON_RUNTIME_IMAGE",
+      severity: "HIGH",
+      message: `Runtime stage uses full Debian image (${runtime.baseImage}) instead of -slim/-alpine, pulling ~130 unnecessary OS CVEs.`,
+    });
+  }
+
+  const runtimeBody = runtime.commands.join("\n");
+  if (/pip\s+install/i.test(runtimeBody) && !/--no-cache-dir/i.test(runtimeBody)) {
+    findings.push({
+      code: "PIP_CACHE_RETAINED",
+      severity: "MEDIUM",
+      message: "pip install in runtime stage omits --no-cache-dir, inflating image layers.",
+    });
+  }
+
+  if (/COPY\s+--from=/i.test(runtimeBody) && /dist/i.test(runtimeBody) && !/rm\s+-rf/i.test(runtimeBody)) {
+    findings.push({
+      code: "LEFTOVER_DIST_WHEELS",
+      severity: "MEDIUM",
+      message: "Copied build wheels/dist directory is not cleaned after installation.",
+    });
+  }
+
+  const highOrCrit = findings.filter((f) => f.severity === "HIGH" || f.severity === "CRITICAL");
+  return {
+    passed: highOrCrit.length === 0,
+    stageCount: stages.length,
+    runtimeBase: runtime.baseImage,
+    findings,
+  };
+}
+
+// Configurable HPC scheduler job-ID parser (mirrors dask/dask-jobqueue#707)
+export function parseHpcJobId(stdout, customRegexp = "(?<job_id>\\d+)") {
+  const text = String(stdout || "");
+  const rx = new RegExp(customRegexp);
+  const match = rx.exec(text);
+  if (!match || !match.groups || !match.groups.job_id) {
+    return {
+      matched: false,
+      jobId: null,
+      error: `Output did not match named capture group (?<job_id>...) in pattern: ${customRegexp}`,
+    };
+  }
+  return {
+    matched: true,
+    jobId: match.groups.job_id,
+    pattern: customRegexp,
+  };
+}
