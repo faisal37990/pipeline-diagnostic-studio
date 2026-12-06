@@ -15,7 +15,9 @@ import {
 import { maskStringPII, maskObjectPII } from "./engine/piiMasker.js";
 import {
   analyzeSqlFinops,
+  auditDbtIncrementalSql,
   auditGcsHnsCollisions,
+  auditHivePartitionValues,
   auditIcebergManifestList,
   auditMultiStageDockerfile,
   checkSnowflakeTypeEvolution,
@@ -366,6 +368,39 @@ console.log("\n--- TEST SUITE 11: Multi-Stage Dockerfile CVE Linter & HPC Job-ID
 
   const customParse = parseHpcJobId(wrapperStdout, "Submitted job (?<job_id>\\d+)");
   assert(customParse.matched && customParse.jobId === "984217", "Configurable job_id_regexp accurately extracts true PBS job ID 984217");
+}
+
+// -----------------------------------------------------------------------------
+// TEST SUITE 12: HIVE PARTITION RDx HAZARD & DBT INCREMENTAL SQL AUDITOR
+// -----------------------------------------------------------------------------
+console.log("\n--- TEST SUITE 12: Hive Partition RDx Hazard & dbt Incremental SQL Auditor ---");
+{
+  const hive = auditHivePartitionValues(["RD1", "RD8", "R0A", "123"]);
+  assert(hive.inferredType === "string", "Mixed numeric + RDx hospital codes resolve homogeneously to string");
+  assert(hive.ordinalTimestampHazards.length === 2, "Flags both RD1 and RD8 as pandas/dateutil ordinal Timestamp hazards");
+  assert(hive.hasMixedTypes === true, "Detects mixed numeric-like and string partition values");
+
+  const badDbt = `
+    {{ config(materialized='incremental') }}
+    SELECT *, MD5(order_id || tenant_id) AS sk
+    FROM {{ ref('stg_orders') }}
+    {% if is_incremental() %}
+    WHERE event_ts > (SELECT MAX(event_ts) FROM {{ this }})
+    {% endif %}
+  `;
+  const dbtBadRes = auditDbtIncrementalSql(badDbt);
+  assert(!dbtBadRes.passed && dbtBadRes.findings.length === 4, "Catches DBT001/002/004/005 in unsafe incremental dbt model");
+
+  const goodDbt = `
+    {{ config(materialized='incremental', unique_key='sk') }}
+    SELECT MD5(COALESCE(order_id,'') || '|' || COALESCE(tenant_id,'')) AS sk, event_ts
+    FROM {{ ref('stg_orders') }}
+    {% if is_incremental() %}
+    WHERE event_ts >= TIMESTAMP_SUB((SELECT MAX(event_ts) FROM {{ this }}), INTERVAL 3 DAY)
+    {% endif %}
+  `;
+  const dbtGoodRes = auditDbtIncrementalSql(goodDbt);
+  assert(dbtGoodRes.passed && dbtGoodRes.findings.length === 0, "Hardened idempotent dbt model passes Suite 12 cleanly");
 }
 
 console.log("\n================================================================================");

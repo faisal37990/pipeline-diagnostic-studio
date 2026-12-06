@@ -229,3 +229,48 @@ export function parseHpcJobId(stdout, customRegexp = "(?<job_id>\\d+)") {
     pattern: customRegexp,
   };
 }
+
+// Hive partition value timestamp-misparsing & mixed-type auditor (mirrors dask/fastparquet#1004)
+export function auditHivePartitionValues(rawValues) {
+  const vals = (rawValues || []).map((v) => String(v));
+  const ordinalHazard = vals.filter((v) => /^(?:st|nd|rd|th|t|m)\d+$/i.test(v));
+  const numericLike = vals.filter((v) => /^[+-]?\d+(?:\.\d+)?$/.test(v));
+  const nonNumeric = vals.filter((v) => !/^[+-]?\d+(?:\.\d+)?$/.test(v));
+  const hasMixedTypes = numericLike.length > 0 && nonNumeric.length > 0;
+  const inferredType = nonNumeric.length > 0 ? "string" : "numeric";
+  return {
+    inferredType,
+    ordinalTimestampHazards: ordinalHazard,
+    hasMixedTypes,
+    safeCategories: Array.from(new Set(vals)),
+  };
+}
+
+// dbt incremental SQL idempotency & surrogate-key collision auditor (mirrors dbtverify)
+export function auditDbtIncrementalSql(sql) {
+  const text = String(sql || "");
+  const findings = [];
+  const isInc = /materialized\s*=\s*['"]incremental['"]/i.test(text);
+  if (/\bSELECT\s+\*(?!\w)/i.test(text)) {
+    findings.push({ code: "DBT001", severity: "HIGH", message: "SELECT * breaks schema contracts." });
+  }
+  if (/\b(?:MD5|SHA256|FARM_FINGERPRINT)\s*\([^)]*\|\|[^)]*\)/i.test(text)) {
+    const safe = /\bCOALESCE\s*\(/i.test(text) && /'\s*[\|\-:#~]\s*'/.test(text);
+    if (!safe) {
+      findings.push({ code: "DBT002", severity: "CRITICAL", message: "Surrogate key missing COALESCE or explicit delimiter." });
+    }
+  }
+  if (isInc && !/\bis_incremental\s*\(\s*\)/.test(text)) {
+    findings.push({ code: "DBT003", severity: "CRITICAL", message: "Missing is_incremental() guard." });
+  }
+  if (isInc && !(/unique_key\s*=/i.test(text) || /incremental_strategy\s*=\s*['"]insert_overwrite['"]/i.test(text))) {
+    findings.push({ code: "DBT004", severity: "HIGH", message: "Missing unique_key or insert_overwrite strategy." });
+  }
+  if (isInc && />\s*\(\s*SELECT\s+MAX\(/i.test(text) && !/(?:INTERVAL|DATE_SUB|TIMESTAMP_SUB|DATEADD)/i.test(text)) {
+    findings.push({ code: "DBT005", severity: "MEDIUM", message: "Zero-lookback MAX() watermark drops late events." });
+  }
+  return {
+    passed: !findings.some((f) => f.severity === "CRITICAL" || f.severity === "HIGH"),
+    findings,
+  };
+}
