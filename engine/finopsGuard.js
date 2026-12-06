@@ -274,3 +274,86 @@ export function auditDbtIncrementalSql(sql) {
     findings,
   };
 }
+
+// LLM Tool-Calling DAG critical-path & duplicate-call auditor (mirrors toolbench)
+export function auditToolDagSchedule(nodes, maxWorkers = 4) {
+  const byId = new Map((nodes || []).map((n) => [n.id, n]));
+  const rem = new Map((nodes || []).map((n) => [n.id, new Set(n.dependsOn || [])]));
+  const ready = Array.from(rem.entries()).filter(([, d]) => d.size === 0).map(([id]) => id).sort();
+  const running = [];
+  let now = 0;
+  let peakWorkers = 0;
+  let seqMs = 0;
+  const seenKeys = new Set();
+  let duplicateCalls = 0;
+
+  for (const n of nodes || []) {
+    seqMs += n.latencyMs;
+    if (n.cacheKey) {
+      if (seenKeys.has(n.cacheKey)) duplicateCalls++;
+      else seenKeys.add(n.cacheKey);
+    }
+  }
+
+  while (ready.length > 0 || running.length > 0) {
+    while (ready.length > 0 && running.length < maxWorkers) {
+      const id = ready.shift();
+      running.push([now + byId.get(id).latencyMs, id]);
+      running.sort((a, b) => a[0] - b[0]);
+      if (running.length > peakWorkers) peakWorkers = running.length;
+    }
+    const [finish, doneId] = running.shift();
+    now = finish;
+    for (const [id, deps] of rem.entries()) {
+      if (deps.delete(doneId) && deps.size === 0) ready.push(id);
+    }
+    ready.sort();
+  }
+
+  return {
+    sequentialMs: seqMs,
+    parallelMs: now,
+    speedup: now > 0 ? Number((seqMs / now).toFixed(3)) : 1,
+    peakWorkers,
+    duplicateCalls,
+  };
+}
+
+// Python fsspec -> Rust object_store options translator (mirrors fsspec/universal_pathlib#619)
+export function translateFsspecToObjectStore(protocol, opts = {}) {
+  const p = String(protocol || "").toLowerCase();
+  const out = {};
+  if (p === "s3" || p === "s3a") {
+    if (opts.anon) out.aws_skip_signature = "true";
+    if (opts.key) out.aws_access_key_id = String(opts.key);
+    if (opts.secret) out.aws_secret_access_key = String(opts.secret);
+    const ep = opts.endpoint_url || (opts.client_kwargs && opts.client_kwargs.endpoint_url);
+    if (ep) {
+      out.aws_endpoint_url = String(ep);
+      if (String(ep).startsWith("http://")) out.aws_allow_http = "true";
+    }
+    if (opts.client_kwargs && opts.client_kwargs.region_name) {
+      out.aws_region = String(opts.client_kwargs.region_name);
+    }
+    return out;
+  }
+  if (p === "gs" || p === "gcs") {
+    if (opts.token === "anon") out.google_skip_signature = "true";
+    else if (typeof opts.token === "string" && !["google_default", "cache", "browser", "cloud"].includes(opts.token)) {
+      out.google_service_account = opts.token;
+    }
+    if (opts.endpoint_url) {
+      out.google_base_url = String(opts.endpoint_url);
+      if (String(opts.endpoint_url).startsWith("http://")) out.allow_http = "true";
+    }
+    return out;
+  }
+  if (["abfs", "abfss", "az", "adl"].includes(p)) {
+    if (opts.anon) out.azure_skip_signature = "true";
+    if (opts.account_name) out.azure_storage_account_name = String(opts.account_name);
+    if (opts.client_id) out.azure_storage_client_id = String(opts.client_id);
+    if (opts.sas_token) out.azure_storage_sas_key = String(opts.sas_token);
+    return out;
+  }
+  throw new Error(`Unsupported object_store protocol: ${p}`);
+}
