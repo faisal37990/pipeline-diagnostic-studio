@@ -434,3 +434,55 @@ export function auditDistributed3dParallelism({ paramsBillions = 70, dp = 8, tp 
     bubbleInterleavedPct: Number((bubbleInterleaved * 100).toFixed(2)),
   };
 }
+
+// Agentic memory temporal-superseding & contradiction-leak auditor (mirrors membench)
+export function auditAgentMemoryConflicts(facts, retrievedByEntity) {
+  const byId = new Map(facts.map((f) => [f.id, f]));
+  const latest = new Map();
+  for (const f of facts) {
+    const cur = latest.get(f.entity);
+    if (!cur || f.ts > cur.ts) latest.set(f.entity, f);
+  }
+  let fresh = 0, stale = 0, leaks = 0;
+  const entries = Object.entries(retrievedByEntity);
+  for (const [ent, ids] of entries) {
+    const cur = latest.get(ent);
+    if (ids.length > 0 && cur) {
+      const top = byId.get(ids[0]);
+      if (top && top.id === cur.id) fresh++;
+      else if (top && top.entity === ent && top.ts < cur.ts) stale++;
+    }
+    const vals = new Set(ids.map((id) => byId.get(id)).filter((f) => f && f.entity === ent).map((f) => f.value));
+    if (vals.size > 1) leaks++;
+  }
+  return {
+    totalQueries: entries.length,
+    freshHits: fresh,
+    staleCitations: stale,
+    contradictionLeaks: leaks,
+    freshnessAccuracyPct: Number(((fresh / entries.length) * 100).toFixed(2)),
+  };
+}
+
+// Mixture-of-Experts Zipf routing token-drop & Switch auxiliary loss auditor (mirrors moebench)
+export function auditMoeRouting({ experts = 64, topK = 6, tokens = 4096, zipf = 0.8, capacityFactor = 1.25, alpha = 0.01 } = {}) {
+  const ws = Array.from({ length: experts }, (_, i) => Math.pow(i + 1, -zipf));
+  const wSum = ws.reduce((a, b) => a + b, 0);
+  const ps = ws.map((w) => w / wSum);
+  const total = tokens * topK;
+  const mean = total / experts;
+  const cap = Math.ceil(capacityFactor * mean);
+  let dropped = 0, maxLoad = 0, sumP2 = 0;
+  for (const p of ps) {
+    const ld = p * total;
+    if (ld > maxLoad) maxLoad = ld;
+    if (ld > cap) dropped += ld - cap;
+    sumP2 += p * p;
+  }
+  return {
+    capacityPerExpert: cap,
+    loadImbalanceRatio: Number((maxLoad / mean).toFixed(3)),
+    tokenDropPct: Number(((dropped / total) * 100).toFixed(2)),
+    switchAuxLoss: Number((alpha * experts * sumP2).toFixed(6)),
+  };
+}
