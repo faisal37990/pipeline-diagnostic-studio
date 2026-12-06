@@ -26,6 +26,7 @@ import {
   auditIcebergManifestList,
   auditKvCacheQuantization,
   auditLongContextNeedle,
+  auditMcpOAuth21,
   auditMoeRouting,
   auditMultiStageDockerfile,
   auditNcclAllReduce,
@@ -33,6 +34,7 @@ import {
   auditToolDagSchedule,
   checkSnowflakeTypeEvolution,
   parseHpcJobId,
+  simulateKvPrefixCache,
   translateFsspecToObjectStore,
 } from "./engine/finopsGuard.js";
 
@@ -551,6 +553,40 @@ console.log("\n--- TEST SUITE 18: Long-Context Lost-in-the-Middle & NCCL AllRedu
   const large = auditNcclAllReduce({ worldSize: 128, messageMb: 256, linkBwGbS: 50 });
   assert(small.fasterAlgorithm === "tree" && small.treeTimeMs < small.ringTimeMs, "Double-Binary-Tree beats Ring on 256 KB messages across 128 GPUs");
   assert(large.fasterAlgorithm === "ring" && large.sharpSpeedupX > 2.0, "Ring wins on 256 MB tensors while NVSwitch SHARP achieves >2x speedup");
+}
+
+// -----------------------------------------------------------------------------
+// TEST SUITE 19: MCP OAUTH 2.1 SECURITY & KV PREFIX-CACHE SIMULATOR
+// -----------------------------------------------------------------------------
+console.log("\n--- TEST SUITE 19: MCP OAuth 2.1 Confused-Deputy & KV Prefix-Cache Simulator ---");
+{
+  const okAuth = auditMcpOAuth21({
+    serverUri: "https://mcp.example.com/data",
+    pkceMethod: "S256",
+    acceptedAudiences: ["https://mcp.example.com/data/"],
+    forwardClientTokenUpstream: false,
+    actsAsOAuthProxy: true,
+    perClientConsentEnforced: true,
+    scopes: ["sql:read"],
+  });
+  const badAuth = auditMcpOAuth21({
+    serverUri: "https://mcp.example.com/proxy",
+    pkceMethod: "plain",
+    acceptedAudiences: ["https://other.example.com"],
+    forwardClientTokenUpstream: true,
+    actsAsOAuthProxy: true,
+    perClientConsentEnforced: false,
+    scopes: ["admin:*"],
+  });
+  assert(okAuth.passed === true && okAuth.violationCount === 0, "Approves compliant MCP OAuth 2.1 S256 + RFC 8707 server");
+  assert(badAuth.passed === false && badAuth.violationCount === 5, "Catches all 5 MCP OAuth 2.1 confused-deputy & passthrough violations");
+
+  const sys = ["s0", "s1", "s2", "s3"];
+  const reqs = Array.from({ length: 6 }, (_, i) => [...sys, `u${i}`]);
+  const kv = simulateKvPrefixCache(reqs, { capacityBlocks: 64 });
+  const diverged = simulateKvPrefixCache([["a", "b", "c"], ["x", "b", "c"]], { capacityBlocks: 3 });
+  assert(kv.hitBlocks === 20 && kv.ttftSpeedupX > 2.5, "Shared 4-block system prompt yields 20/30 KV hits and >2.5x TTFT speedup");
+  assert(diverged.hitBlocks === 0 && diverged.evictions >= 2, "Prefix divergence blocks trailing KV reuse and counts LRU evictions");
 }
 
 console.log("\n================================================================================");
