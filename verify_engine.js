@@ -15,6 +15,7 @@ import {
 import { maskStringPII, maskObjectPII } from "./engine/piiMasker.js";
 import {
   analyzeSqlFinops,
+  auditAgentMemoryConflicts,
   auditCudaGemmWaveQuantization,
   auditDbtIncrementalSql,
   auditDistributed3dParallelism,
@@ -22,6 +23,7 @@ import {
   auditHivePartitionValues,
   auditIcebergManifestList,
   auditKvCacheQuantization,
+  auditMoeRouting,
   auditMultiStageDockerfile,
   auditRoacheGci,
   auditToolDagSchedule,
@@ -471,6 +473,31 @@ console.log("\n--- TEST SUITE 15: CUDA Tensor Core Wave Quantization & 3D Parall
   assert(!z0.fitsHbm && z0.modelStateGb > 120, "Unsharded 70B DDP on TP=8 exceeds 80GB HBM");
   assert(z3.fitsHbm && z3.modelStateGb < 5.0 && z3.totalGpus === 512, "ZeRO-3 + TP=8 + PP=8 fits comfortably in 80GB HBM across 512 GPUs");
   assert(z3.bubbleInterleavedPct < z3.bubble1f1bPct / 3, "Interleaved 1F1B (v=4) cuts 8-stage pipeline bubble by >3x");
+}
+
+// -----------------------------------------------------------------------------
+// TEST SUITE 16: AGENT MEMORY TEMPORAL CONFLICTS & MOE ROUTING CAPACITY AUDITOR
+// -----------------------------------------------------------------------------
+console.log("\n--- TEST SUITE 16: Agent Memory Temporal Conflicts & MoE Routing Capacity Auditor ---");
+{
+  const mem = auditAgentMemoryConflicts(
+    [
+      { id: "f1", entity: "user:tier", value: "free", ts: 100 },
+      { id: "f2", entity: "user:tier", value: "enterprise", ts: 200 },
+      { id: "f3", entity: "db:region", value: "us-east-1", ts: 100 },
+      { id: "f4", entity: "db:region", value: "us-west-2", ts: 300 },
+    ],
+    { "user:tier": ["f2", "f1"], "db:region": ["f3"] }
+  );
+  assert(mem.freshHits === 1 && mem.staleCitations === 1, "Separates fresh top-1 hit from superseded stale citation");
+  assert(mem.contradictionLeaks === 1, "Detects mixed current+superseded contradiction leak in context");
+  assert(mem.freshnessAccuracyPct === 50, "Computes exact 50% temporal freshness accuracy");
+
+  const moeUnif = auditMoeRouting({ experts: 64, topK: 6, tokens: 4096, zipf: 0.0, capacityFactor: 1.0, alpha: 0.01 });
+  const moeSkew = auditMoeRouting({ experts: 64, topK: 6, tokens: 4096, zipf: 0.9, capacityFactor: 1.25, alpha: 0.01 });
+  assert(moeUnif.tokenDropPct === 0 && Math.abs(moeUnif.switchAuxLoss - 0.01) < 1e-6, "Uniform MoE routing yields 0% drops and exact L_aux = alpha");
+  assert(moeSkew.tokenDropPct > 30 && moeSkew.loadImbalanceRatio > 10, "Zipf=0.9 skewed MoE routing triggers >30% token drops & >10x hot-expert load");
+  assert(moeSkew.switchAuxLoss > 0.03, "Switch auxiliary load-balancing loss spikes >3x under Zipf=0.9 skew");
 }
 
 console.log("\n================================================================================");
