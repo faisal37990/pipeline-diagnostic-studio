@@ -13,6 +13,7 @@ import {
   repairAndSanitizePayload 
 } from "./engine/remediation.js";
 import { maskStringPII, maskObjectPII } from "./engine/piiMasker.js";
+import { analyzeSqlFinops } from "./engine/finopsGuard.js";
 
 console.log("================================================================================");
 console.log("🚀 STARTING PIPELINE DATA & SCHEMA DIAGNOSTIC STUDIO VERIFICATION SUITE");
@@ -251,6 +252,29 @@ console.log("\n--- TEST SUITE 7: Multi-Row Array Traversal & Strict DATE Validat
 
   const row2Err = discrepancies.find(d => d.fieldPath === "items[1].qty");
   assert(row2Err && row2Err.issueCategory === "Type Mismatch", "Multi-row array traversal successfully detects violation on items[1].qty");
+}
+
+// -----------------------------------------------------------------------------
+// TEST SUITE 8: SQL FINOPS GUARD & DEBEZIUM CDC PRESET
+// -----------------------------------------------------------------------------
+console.log("\n--- TEST SUITE 8: SQL FinOps Guard & Debezium CDC Preset ---");
+{
+  const badSql = "SELECT * FROM analytics_prod.fact_orders CROSS JOIN analytics_prod.dim_users";
+  const badAudit = analyzeSqlFinops(badSql, { estimatedScanGb: 2048, maxCostUsd: 5.0 });
+  assert(badAudit.passed === false, "SELECT * + CROSS JOIN + 2 TB scan rejected by FinOps guard");
+  assert(badAudit.findings.some(f => f.code === "SELECT_STAR"), "Flags SELECT *");
+  assert(badAudit.findings.some(f => f.code === "CROSS_JOIN"), "Flags CROSS JOIN");
+  assert(badAudit.findings.some(f => f.code === "COST_CAP_EXCEEDED"), "Flags dry-run cost cap breach");
+
+  const goodSql = "SELECT entity_id, tier FROM analytics_prod.dim_customer_scd2 WHERE valid_from >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 1 DAY)";
+  const goodAudit = analyzeSqlFinops(goodSql, { estimatedScanGb: 12, maxCostUsd: 5.0 });
+  assert(goodAudit.passed === true && goodAudit.findings.length === 0, "Partition-pruned projected query passes FinOps guard cleanly");
+
+  const cdc = PRESETS.debezium_cdc_scd2;
+  const { payload } = extractOffendingPayload(cdc.log);
+  const cdcIssues = analyzeSchemaDiscrepancies(payload, cdc.schema, cdc.log);
+  assert(cdcIssues.some(d => d.fieldPath === "lsn"), "Debezium CDC preset detects non-INT64 lsn");
+  assert(cdcIssues.some(d => d.fieldPath === "valid_from"), "Debezium CDC preset detects invalid calendar timestamp");
 }
 
 console.log("\n================================================================================");

@@ -126,5 +126,23 @@ Payload Snapshot:
     }
   }
 }`
+  },
+
+  debezium_cdc_scd2: {
+    name: "Debezium CDC / BigQuery SCD2 Drift",
+    dialect: "bigquery",
+    description: "Debezium CDC event stream failing BigQuery SCD Type 2 merge due to stringified LSN and invalid timestamp.",
+    log: `[2026-12-06 04:12:09,331] ERROR [cdc-bq-sink] MERGE into analytics_prod.dim_customer_scd2 aborted.
+google.api_core.exceptions.BadRequest: 400 Invalid INT64 value 'lsn_00941' for column 'lsn' and malformed TIMESTAMP '2026-02-30T10:00:00Z' for column 'valid_from'.
+Failing Record Dump:
+{"entity_id": "cust_88120", "lsn": "lsn_00941", "op": "u", "tier": "enterprise", "valid_from": "2026-02-30T10:00:00Z", "customer_email": "ops.lead@acme-corp.io"}`,
+    schema: `CREATE TABLE \`analytics_prod.dim_customer_scd2\` (
+  entity_id STRING NOT NULL,
+  lsn INT64 NOT NULL,
+  op STRING NOT NULL,
+  tier STRING NOT NULL,
+  valid_from TIMESTAMP NOT NULL,
+  customer_email STRING NOT NULL
+);`
   }
 };

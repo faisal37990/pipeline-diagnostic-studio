@@ -271,7 +271,7 @@ ${sanitizerSteps.length > 0 ? sanitizerSteps.join('\n') : "    # Pre-sanitizatio
 export function repairAndSanitizePayload(payload, discrepancies) {
   if (!payload) return {};
 
-  const clone = JSON.parse(JSON.stringify(payload));
+  const clone = maskObjectPII(JSON.parse(JSON.stringify(payload)));
 
   function setNestedValue(obj, path, value) {
     const parts = path.replace(/\[(\d+)\]/g, ".$1").split(".");
@@ -311,5 +311,5 @@ export function repairAndSanitizePayload(payload, discrepancies) {
     }
   }
 
-  return maskObjectPII(clone);
+  return clone;
 }
