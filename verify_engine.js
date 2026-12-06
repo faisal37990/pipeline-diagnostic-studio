@@ -20,8 +20,10 @@ import {
   auditHivePartitionValues,
   auditIcebergManifestList,
   auditMultiStageDockerfile,
+  auditToolDagSchedule,
   checkSnowflakeTypeEvolution,
   parseHpcJobId,
+  translateFsspecToObjectStore,
 } from "./engine/finopsGuard.js";
 
 console.log("================================================================================");
@@ -401,6 +403,33 @@ console.log("\n--- TEST SUITE 12: Hive Partition RDx Hazard & dbt Incremental SQ
   `;
   const dbtGoodRes = auditDbtIncrementalSql(goodDbt);
   assert(dbtGoodRes.passed && dbtGoodRes.findings.length === 0, "Hardened idempotent dbt model passes Suite 12 cleanly");
+}
+
+// -----------------------------------------------------------------------------
+// TEST SUITE 13: TOOL-CALLING DAG SCHEDULER & FSSPEC->OBJECT_STORE INTEROP
+// -----------------------------------------------------------------------------
+console.log("\n--- TEST SUITE 13: Tool-Calling DAG Scheduler & fsspec->object_store Translator ---");
+{
+  const dagRes = auditToolDagSchedule([
+    { id: "auth", latencyMs: 120, dependsOn: [], cacheKey: "user:42" },
+    { id: "orders", latencyMs: 420, dependsOn: ["auth"] },
+    { id: "tickets", latencyMs: 310, dependsOn: ["auth"] },
+    { id: "billing", latencyMs: 260, dependsOn: ["auth"] },
+    { id: "auth_dup", latencyMs: 120, dependsOn: ["orders"], cacheKey: "user:42" },
+    { id: "synth", latencyMs: 180, dependsOn: ["orders", "tickets", "billing"] },
+  ], 4);
+  assert(dagRes.sequentialMs === 1410, "Computes exact sequential tool-call sum (1410ms)");
+  assert(dagRes.parallelMs === 720 && dagRes.peakWorkers === 3, "Parallel critical path drops makespan to 720ms across 3 concurrent workers");
+  assert(dagRes.duplicateCalls === 1, "Detects redundant duplicate cacheKey invocation");
+
+  const s3Cfg = translateFsspecToObjectStore("s3", { anon: true, client_kwargs: { region_name: "us-west-2", endpoint_url: "http://localhost:9000" } });
+  assert(s3Cfg.aws_skip_signature === "true" && s3Cfg.aws_allow_http === "true" && s3Cfg.aws_region === "us-west-2", "Translates s3fs options to Rust object_store AWS keys");
+
+  const gcsCfg = translateFsspecToObjectStore("gs", { token: "anon", endpoint_url: "http://localhost:4443" });
+  assert(gcsCfg.google_skip_signature === "true" && gcsCfg.google_base_url === "http://localhost:4443", "Translates gcsfs options to Rust object_store google_base_url & skip_signature");
+
+  const azCfg = translateFsspecToObjectStore("abfs", { account_name: "lake", client_id: "uami-42" });
+  assert(azCfg.azure_storage_account_name === "lake" && azCfg.azure_storage_client_id === "uami-42", "Translates adlfs UAMI options to Rust object_store Azure keys");
 }
 
 console.log("\n================================================================================");
