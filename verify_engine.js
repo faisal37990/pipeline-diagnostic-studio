@@ -19,7 +19,9 @@ import {
   auditGcsHnsCollisions,
   auditHivePartitionValues,
   auditIcebergManifestList,
+  auditKvCacheQuantization,
   auditMultiStageDockerfile,
+  auditRoacheGci,
   auditToolDagSchedule,
   checkSnowflakeTypeEvolution,
   parseHpcJobId,
@@ -430,6 +432,24 @@ console.log("\n--- TEST SUITE 13: Tool-Calling DAG Scheduler & fsspec->object_st
 
   const azCfg = translateFsspecToObjectStore("abfs", { account_name: "lake", client_id: "uami-42" });
   assert(azCfg.azure_storage_account_name === "lake" && azCfg.azure_storage_client_id === "uami-42", "Translates adlfs UAMI options to Rust object_store Azure keys");
+}
+
+// -----------------------------------------------------------------------------
+// TEST SUITE 14: GPU KV-CACHE QUANTIZATION & ASME V&V 20 ROACHE GCI VERIFIER
+// -----------------------------------------------------------------------------
+console.log("\n--- TEST SUITE 14: GPU KV-Cache Quantization & ASME V&V 20 Roache GCI Verifier ---");
+{
+  const fp16 = auditKvCacheQuantization({ precision: "fp16" });
+  const fp8 = auditKvCacheQuantization({ precision: "fp8" });
+  const int4 = auditKvCacheQuantization({ precision: "int4_g128" });
+  assert(fp16.kvGbPerSeq === 10 && fp8.kvGbPerSeq === 5, "FP8 halves per-sequence KV-cache HBM footprint from 10 GB to 5 GB");
+  assert(int4.maxConcurrentSeqs > fp8.maxConcurrentSeqs && fp8.maxConcurrentSeqs > fp16.maxConcurrentSeqs, "KV quantization monotonically raises max concurrent batch size");
+  assert(int4.aggregateTokPerS > 2000 && int4.aggregateTokPerS > fp16.aggregateTokPerS * 2, "INT4-g128 delivers >2x roofline decode throughput on 4x H100 32k context");
+
+  const gci = auditRoacheGci({ fFine: 1.001, fMedium: 1.004, fCoarse: 1.016, ratio: 2.0 });
+  assert(Math.abs(gci.observedOrderP - 2.0) < 1e-4, "Roache GCI recovers exact 2nd-order convergence p = 2.0000");
+  assert(Math.abs(gci.richardsonExtrapolated - 1.0) < 1e-5, "Richardson extrapolation recovers exact continuum value 1.0");
+  assert(gci.inAsymptoticRange === true && gci.gciFinePct < 0.15, "Confirm asymptotic range and <0.15% fine-grid GCI");
 }
 
 console.log("\n================================================================================");
