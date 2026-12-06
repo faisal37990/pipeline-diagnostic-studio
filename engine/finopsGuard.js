@@ -533,3 +533,45 @@ export function auditFlinkWatermarks(events, { windowSizeS = 60, maxOutOfOrderne
     finalWatermarkS: wm,
   };
 }
+
+// Long-context Lost-in-the-Middle & RULER effective context auditor (mirrors ctxbench)
+export function auditLongContextNeedle({ depthScores, lengthScores, claimedContext = 131072, passThreshold = 0.85 } = {}) {
+  const edges = depthScores.filter(([d]) => d <= 0.2 || d >= 0.8).map(([, s]) => s);
+  const mids = depthScores.filter(([d]) => d > 0.2 && d < 0.8).map(([, s]) => s);
+  const edgeMean = edges.reduce((a, b) => a + b, 0) / edges.length;
+  const midMean = mids.reduce((a, b) => a + b, 0) / mids.length;
+  const drop = edgeMean - midMean;
+  let effCtx = 0;
+  for (const [len, sc] of Object.entries(lengthScores).map(([k, v]) => [Number(k), v]).sort((a, b) => a[0] - b[0])) {
+    if (sc >= passThreshold) effCtx = len;
+    else break;
+  }
+  return {
+    edgeRecallPct: Number((edgeMean * 100).toFixed(2)),
+    middleRecallPct: Number((midMean * 100).toFixed(2)),
+    lostInMiddleDropPct: Number((drop * 100).toFixed(2)),
+    uShapedDegradation: drop >= 0.15,
+    effectiveContext: effCtx,
+    effectiveRatioPct: Number(((effCtx / claimedContext) * 100).toFixed(2)),
+  };
+}
+
+// GPU NCCL Ring vs Double-Binary-Tree AllReduce & NVSwitch SHARP auditor (mirrors ncclbench)
+export function auditNcclAllReduce({ worldSize = 128, messageMb = 256, linkBwGbS = 50, alphaUs = 6 } = {}) {
+  const msgGb = messageMb / 1024;
+  const alpha = alphaUs * 1e-6;
+  const ringS = 2 * (worldSize - 1) * alpha + 2 * ((worldSize - 1) / worldSize) * (msgGb / linkBwGbS);
+  const log2N = Math.log2(worldSize);
+  const treeS = 2 * Math.ceil(log2N) * alpha + 2 * (msgGb / linkBwGbS) * (1 + 0.04 * log2N);
+  const sharpS = 2 * 12e-6 + 1.0 * (msgGb / linkBwGbS);
+  const bestS = Math.min(ringS, treeS);
+  const busBw = (msgGb / bestS) * (2 * (worldSize - 1) / worldSize);
+  return {
+    fasterAlgorithm: ringS <= treeS ? "ring" : "tree",
+    ringTimeMs: Number((ringS * 1000).toFixed(3)),
+    treeTimeMs: Number((treeS * 1000).toFixed(3)),
+    sharpTimeMs: Number((sharpS * 1000).toFixed(3)),
+    sharpSpeedupX: Number((ringS / sharpS).toFixed(2)),
+    busBwGbS: Number(busBw.toFixed(2)),
+  };
+}
