@@ -17,7 +17,9 @@ import {
   analyzeSqlFinops,
   auditGcsHnsCollisions,
   auditIcebergManifestList,
+  auditMultiStageDockerfile,
   checkSnowflakeTypeEvolution,
+  parseHpcJobId,
 } from "./engine/finopsGuard.js";
 
 console.log("================================================================================");
@@ -329,6 +331,41 @@ console.log("\n--- TEST SUITE 10: GCS HNS Coexisting File/Folder Precedence ---"
   assert(hns.collisionCount === 2, "Detects both coexisting object/folder paths on GCS HNS");
   assert(hns.resolvedTypes["bucket/run/a"] === "file", "Prefers non-marker file over directory regardless of ls() ordering");
   assert(hns.resolvedTypes["bucket/run/b"] === "directory", "Resolves directory-marker placeholder to directory");
+}
+
+// -----------------------------------------------------------------------------
+// TEST SUITE 11: MULTI-STAGE DOCKERFILE CVE LINTER & HPC QSUB JOB-ID PARSER
+// -----------------------------------------------------------------------------
+console.log("\n--- TEST SUITE 11: Multi-Stage Dockerfile CVE Linter & HPC Job-ID Parser ---");
+{
+  const badDf = `
+    FROM python:3.12 AS builder
+    RUN pip install hatchling && hatch build
+    FROM python:3.12
+    COPY --from=builder /src/dist /src/dist
+    RUN pip install /src/dist/*.whl
+  `;
+  const badRes = auditMultiStageDockerfile(badDf);
+  assert(!badRes.passed && badRes.stageCount === 2, "Flags full python:3.12 runtime image as high-severity CVE bloat");
+  assert(badRes.findings.some((f) => f.code === "FULL_PYTHON_RUNTIME_IMAGE"), "Reports FULL_PYTHON_RUNTIME_IMAGE");
+  assert(badRes.findings.some((f) => f.code === "PIP_CACHE_RETAINED"), "Reports missing --no-cache-dir");
+
+  const goodDf = `
+    FROM python:3.12 AS builder
+    RUN pip install hatchling && hatch build
+    FROM python:3.12-slim
+    COPY --from=builder /src/dist /src/dist
+    RUN pip install --no-cache-dir /src/dist/*.whl && rm -rf /src/dist
+  `;
+  const goodRes = auditMultiStageDockerfile(goodDf);
+  assert(goodRes.passed && goodRes.findings.length === 0, "Hardened python:3.12-slim multi-stage Dockerfile passes cleanly");
+
+  const wrapperStdout = "INFO: queue quota 2500/5000\nSubmitted job 984217.pbs-head.cluster\n";
+  const defaultParse = parseHpcJobId(wrapperStdout);
+  assert(defaultParse.matched && defaultParse.jobId === "2500", "Default regex naively captures banner integer 2500");
+
+  const customParse = parseHpcJobId(wrapperStdout, "Submitted job (?<job_id>\\d+)");
+  assert(customParse.matched && customParse.jobId === "984217", "Configurable job_id_regexp accurately extracts true PBS job ID 984217");
 }
 
 console.log("\n================================================================================");
