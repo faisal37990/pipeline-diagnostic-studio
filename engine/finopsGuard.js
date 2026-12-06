@@ -486,3 +486,50 @@ export function auditMoeRouting({ experts = 64, topK = 6, tokens = 4096, zipf = 
     switchAuxLoss: Number((alpha * experts * sumP2).toFixed(6)),
   };
 }
+
+// Computer-use Retina DPR grounding mismatch auditor (mirrors guibench)
+export function auditComputerUseDprGrounding(predictions, targets, candidateDprs = [1.0, 1.25, 1.5, 2.0, 0.5]) {
+  const n = targets.length;
+  const hitCount = (dpr) =>
+    predictions.filter(([x, y], i) => {
+      const b = targets[i];
+      const sx = x / dpr, sy = y / dpr;
+      return sx >= b.x1 && sx <= b.x2 && sy >= b.y1 && sy <= b.y2;
+    }).length;
+  const rawHits = hitCount(1.0);
+  let bestDpr = 1.0, bestHits = rawHits;
+  for (const dpr of candidateDprs) {
+    const h = hitCount(dpr);
+    if (h > bestHits) { bestHits = h; bestDpr = dpr; }
+  }
+  const rawAcc = rawHits / n, corrAcc = bestHits / n;
+  return {
+    rawAccuracyPct: Number((rawAcc * 100).toFixed(2)),
+    correctedAccuracyPct: Number((corrAcc * 100).toFixed(2)),
+    suspectedDprScale: bestDpr,
+    dprMismatchDetected: bestDpr !== 1.0 && (corrAcc - rawAcc) >= 0.25,
+  };
+}
+
+// Flink bounded-out-of-orderness tumbling watermark & allowed-lateness auditor (mirrors streamops)
+export function auditFlinkWatermarks(events, { windowSizeS = 60, maxOutOfOrdernessS = 10, allowedLatenessS = 15 } = {}) {
+  const ordered = [...events].sort((a, b) => a.arrivalTs - b.arrivalTs || a.eventTs - b.eventTs);
+  let wm = -Infinity, maxEv = -Infinity, onTime = 0, lateRecovered = 0, dropped = 0;
+  for (const ev of ordered) {
+    const winEnd = (Math.floor(ev.eventTs / windowSizeS) + 1) * windowSizeS;
+    if (wm < winEnd) onTime++;
+    else if (wm < winEnd + allowedLatenessS) lateRecovered++;
+    else dropped++;
+    if (ev.eventTs > maxEv) {
+      maxEv = ev.eventTs;
+      wm = Math.max(wm, maxEv - maxOutOfOrdernessS);
+    }
+  }
+  return {
+    onTime,
+    lateRecovered,
+    dropped,
+    completenessPct: Number((((onTime + lateRecovered) / events.length) * 100).toFixed(2)),
+    finalWatermarkS: wm,
+  };
+}
