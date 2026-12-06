@@ -357,3 +357,40 @@ export function translateFsspecToObjectStore(protocol, opts = {}) {
   }
   throw new Error(`Unsupported object_store protocol: ${p}`);
 }
+
+// GPU KV-cache quantization & roofline decode auditor (mirrors kvbench)
+export function auditKvCacheQuantization({ layers = 80, kvHeads = 8, headDim = 128, weightGbFp8 = 70, gpuHbmGb = 80, gpuBwGbS = 3350, tp = 4, ctx = 32768, batch = 32, precision = "fp8" } = {}) {
+  const bpeMap = { fp16: 2.0, bf16: 2.0, fp8: 1.0, int8: 1.0 + 2 / 128, int4_g128: 0.5 + 4 / 128 };
+  const bpe = bpeMap[precision];
+  if (!bpe) throw new Error(`Unsupported KV precision: ${precision}`);
+  const gbPerSeq = (ctx * layers * 2 * kvHeads * headDim * bpe) / Math.pow(1024, 3);
+  const availKv = Math.max(0, gpuHbmGb * tp * 0.90 - weightGbFp8 - 4 * tp);
+  const effBw = gpuBwGbS * tp * 0.78;
+  const stepSec = (weightGbFp8 + batch * gbPerSeq) / effBw;
+  return {
+    precision,
+    kvGbPerSeq: Number(gbPerSeq.toFixed(3)),
+    maxConcurrentSeqs: Math.floor(availKv / gbPerSeq),
+    stepMs: Number((stepSec * 1000).toFixed(2)),
+    aggregateTokPerS: Number((batch / stepSec).toFixed(1)),
+  };
+}
+
+// ASME V&V 20 Roache 3-grid convergence & Richardson extrapolation verifier (mirrors pdebench)
+export function auditRoacheGci({ fFine, fMedium, fCoarse, ratio = 2.0, safetyFactor = 1.25 }) {
+  const e21 = fMedium - fFine;
+  const e32 = fCoarse - fMedium;
+  const orderP = Math.log(Math.abs(e32 / e21)) / Math.log(ratio);
+  const rp = Math.pow(ratio, orderP);
+  const fExt = fFine - e21 / (rp - 1);
+  const gciFinePct = safetyFactor * Math.abs(e21 / fFine) / Math.abs(rp - 1) * 100;
+  const gciCoarsePct = safetyFactor * Math.abs(e32 / fMedium) / Math.abs(rp - 1) * 100;
+  const asymptoticRatio = gciCoarsePct / (rp * gciFinePct);
+  return {
+    observedOrderP: Number(orderP.toFixed(4)),
+    richardsonExtrapolated: Number(fExt.toFixed(6)),
+    gciFinePct: Number(gciFinePct.toFixed(4)),
+    asymptoticRatio: Number(asymptoticRatio.toFixed(4)),
+    inAsymptoticRange: asymptoticRatio >= 0.90 && asymptoticRatio <= 1.10,
+  };
+}
