@@ -16,9 +16,11 @@ import { maskStringPII, maskObjectPII } from "./engine/piiMasker.js";
 import {
   analyzeSqlFinops,
   auditAgentMemoryConflicts,
+  auditComputerUseDprGrounding,
   auditCudaGemmWaveQuantization,
   auditDbtIncrementalSql,
   auditDistributed3dParallelism,
+  auditFlinkWatermarks,
   auditGcsHnsCollisions,
   auditHivePartitionValues,
   auditIcebergManifestList,
@@ -498,6 +500,36 @@ console.log("\n--- TEST SUITE 16: Agent Memory Temporal Conflicts & MoE Routing 
   assert(moeUnif.tokenDropPct === 0 && Math.abs(moeUnif.switchAuxLoss - 0.01) < 1e-6, "Uniform MoE routing yields 0% drops and exact L_aux = alpha");
   assert(moeSkew.tokenDropPct > 30 && moeSkew.loadImbalanceRatio > 10, "Zipf=0.9 skewed MoE routing triggers >30% token drops & >10x hot-expert load");
   assert(moeSkew.switchAuxLoss > 0.03, "Switch auxiliary load-balancing loss spikes >3x under Zipf=0.9 skew");
+}
+
+// -----------------------------------------------------------------------------
+// TEST SUITE 17: COMPUTER-USE RETINA DPR & FLINK WATERMARK AUDITORS
+// -----------------------------------------------------------------------------
+console.log("\n--- TEST SUITE 17: Computer-Use Retina DPR & Flink Watermark Auditors ---");
+{
+  const boxes = [
+    { x1: 100, y1: 80, x2: 220, y2: 120 },
+    { x1: 300, y1: 140, x2: 420, y2: 180 },
+    { x1: 500, y1: 220, x2: 620, y2: 260 },
+  ];
+  const preds2x = boxes.map((b) => [((b.x1 + b.x2) / 2) * 2, ((b.y1 + b.y2) / 2) * 2]);
+  const dprRep = auditComputerUseDprGrounding(preds2x, boxes);
+  assert(dprRep.rawAccuracyPct === 0 && dprRep.correctedAccuracyPct === 100, "Recovers 0% -> 100% grounding when correcting 2x Retina DPR mismatch");
+  assert(dprRep.dprMismatchDetected === true && dprRep.suspectedDprScale === 2.0, "Identifies exact 2.0x suspected DPR scaling factor");
+
+  const wmRep = auditFlinkWatermarks(
+    [
+      { eventTs: 10, arrivalTs: 11 },
+      { eventTs: 50, arrivalTs: 52 },
+      { eventTs: 75, arrivalTs: 76 },
+      { eventTs: 55, arrivalTs: 78 },
+      { eventTs: 105, arrivalTs: 106 },
+      { eventTs: 20, arrivalTs: 108 },
+    ],
+    { windowSizeS: 60, maxOutOfOrdernessS: 10, allowedLatenessS: 15 }
+  );
+  assert(wmRep.onTime === 4 && wmRep.lateRecovered === 1 && wmRep.dropped === 1, "Classifies on-time, allowed-lateness side-output, and dropped events exactly");
+  assert(wmRep.finalWatermarkS === 95 && Math.abs(wmRep.completenessPct - 83.33) < 0.05, "Computes exact final watermark (95s) and 83.33% completeness");
 }
 
 console.log("\n================================================================================");
