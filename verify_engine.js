@@ -15,7 +15,9 @@ import {
 import { maskStringPII, maskObjectPII } from "./engine/piiMasker.js";
 import {
   analyzeSqlFinops,
+  auditCudaGemmWaveQuantization,
   auditDbtIncrementalSql,
+  auditDistributed3dParallelism,
   auditGcsHnsCollisions,
   auditHivePartitionValues,
   auditIcebergManifestList,
@@ -450,6 +452,25 @@ console.log("\n--- TEST SUITE 14: GPU KV-Cache Quantization & ASME V&V 20 Roache
   assert(Math.abs(gci.observedOrderP - 2.0) < 1e-4, "Roache GCI recovers exact 2nd-order convergence p = 2.0000");
   assert(Math.abs(gci.richardsonExtrapolated - 1.0) < 1e-5, "Richardson extrapolation recovers exact continuum value 1.0");
   assert(gci.inAsymptoticRange === true && gci.gciFinePct < 0.15, "Confirm asymptotic range and <0.15% fine-grid GCI");
+}
+
+// -----------------------------------------------------------------------------
+// TEST SUITE 15: CUDA TENSOR CORE WAVE QUANTIZATION & 3D PARALLELISM AUDITOR
+// -----------------------------------------------------------------------------
+console.log("\n--- TEST SUITE 15: CUDA Tensor Core Wave Quantization & 3D Parallelism Auditor ---");
+{
+  const fullWave = auditCudaGemmWaveQuantization({ m: 128 * 11, n: 128 * 12, k: 4096 });
+  const tailWave = auditCudaGemmWaveQuantization({ m: 128 * 12, n: 128 * 12, k: 4096 });
+  const thinDecode = auditCudaGemmWaveQuantization({ m: 16, n: 4096, k: 4096 });
+  assert(fullWave.totalCtas === 132 && fullWave.waveEfficiency === 1.0, "132 CTAs saturate H100 SXM at 100% single-wave efficiency");
+  assert(tailWave.waves === 2 && tailWave.waveEfficiency < 0.6, "144 CTAs trigger 2-wave tail cliff (<60% efficiency)");
+  assert(thinDecode.regime === "memory_bound" && fullWave.regime === "compute_bound", "Separates memory-bound decode GEMV from compute-bound prefill GEMM");
+
+  const z0 = auditDistributed3dParallelism({ paramsBillions: 70, dp: 8, tp: 8, pp: 1, zeroStage: 0 });
+  const z3 = auditDistributed3dParallelism({ paramsBillions: 70, dp: 8, tp: 8, pp: 8, zeroStage: 3, microbatches: 32, virtualChunks: 4 });
+  assert(!z0.fitsHbm && z0.modelStateGb > 120, "Unsharded 70B DDP on TP=8 exceeds 80GB HBM");
+  assert(z3.fitsHbm && z3.modelStateGb < 5.0 && z3.totalGpus === 512, "ZeRO-3 + TP=8 + PP=8 fits comfortably in 80GB HBM across 512 GPUs");
+  assert(z3.bubbleInterleavedPct < z3.bubble1f1bPct / 3, "Interleaved 1F1B (v=4) cuts 8-stage pipeline bubble by >3x");
 }
 
 console.log("\n================================================================================");
