@@ -13,7 +13,11 @@ import {
   repairAndSanitizePayload 
 } from "./engine/remediation.js";
 import { maskStringPII, maskObjectPII } from "./engine/piiMasker.js";
-import { analyzeSqlFinops } from "./engine/finopsGuard.js";
+import {
+  analyzeSqlFinops,
+  auditIcebergManifestList,
+  checkSnowflakeTypeEvolution,
+} from "./engine/finopsGuard.js";
 
 console.log("================================================================================");
 console.log("🚀 STARTING PIPELINE DATA & SCHEMA DIAGNOSTIC STUDIO VERIFICATION SUITE");
@@ -275,6 +279,39 @@ console.log("\n--- TEST SUITE 8: SQL FinOps Guard & Debezium CDC Preset ---");
   const cdcIssues = analyzeSchemaDiscrepancies(payload, cdc.schema, cdc.log);
   assert(cdcIssues.some(d => d.fieldPath === "lsn"), "Debezium CDC preset detects non-INT64 lsn");
   assert(cdcIssues.some(d => d.fieldPath === "valid_from"), "Debezium CDC preset detects invalid calendar timestamp");
+}
+
+// -----------------------------------------------------------------------------
+// TEST SUITE 9: SNOWFLAKE TYPE EVOLUTION & ICEBERG MANIFEST BLOAT AUDITOR
+// -----------------------------------------------------------------------------
+console.log("\n--- TEST SUITE 9: Snowflake Type Evolution & Iceberg Manifest Bloat ---");
+{
+  const eq1 = checkSnowflakeTypeEvolution("INT", "BIGINT");
+  assert(eq1.action === "NO_OP" && !eq1.destructive, "Snowflake INT -> BIGINT is a NO_OP");
+
+  const eq2 = checkSnowflakeTypeEvolution("NUMBER(38)", "BIGINT");
+  assert(eq2.action === "NO_OP" && !eq2.destructive, "Snowflake NUMBER(38) -> BIGINT is a NO_OP");
+
+  const widen = checkSnowflakeTypeEvolution("NUMBER(10, 0)", "BIGINT");
+  assert(widen.action === "ALTER_COLUMN" && !widen.destructive, "Snowflake NUMBER(10, 0) -> BIGINT is non-destructive ALTER");
+
+  const scaleErr = checkSnowflakeTypeEvolution("INT", "NUMBER(38, 2)");
+  assert(scaleErr.action === "DROP_AND_ADD" && scaleErr.destructive, "Snowflake INT -> NUMBER(38, 2) blocked as destructive (error 040052)");
+
+  const narrow = checkSnowflakeTypeEvolution("BIGINT", "NUMBER(10, 0)");
+  assert(narrow.action === "DROP_AND_ADD" && narrow.destructive, "Snowflake BIGINT -> NUMBER(10, 0) remains destructive");
+
+  const ice = auditIcebergManifestList(
+    [
+      { manifest_path: "m1.avro", added_files_count: 0, existing_files_count: 0, deleted_files_count: 5, added_snapshot_id: 101 },
+      { manifest_path: "m2.avro", added_files_count: 0, existing_files_count: 0, deleted_files_count: 3, added_snapshot_id: 103 },
+      { manifest_path: "m3.avro", added_files_count: 2, existing_files_count: 0, deleted_files_count: 0, added_snapshot_id: 102 },
+    ],
+    103
+  );
+  assert(!ice.healthy && ice.bloatedCount === 1, "Detects 1 deleted-only parent manifest bloat entry");
+  assert(ice.bloatedManifests[0] === "m1.avro", "Pinpoints stale deleted-only manifest m1.avro while keeping current snapshot m2.avro");
+  assert(auditIcebergManifestList([{ manifest_path: "m3.avro", added_files_count: 2, existing_files_count: 0, added_snapshot_id: 102 }], 103).healthy, "Clean manifest list passes Iceberg bloat audit");
 }
 
 console.log("\n================================================================================");
