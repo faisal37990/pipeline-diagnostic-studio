@@ -15,6 +15,7 @@ import {
 import { maskStringPII, maskObjectPII } from "./engine/piiMasker.js";
 import {
   analyzeSqlFinops,
+  auditGcsHnsCollisions,
   auditIcebergManifestList,
   checkSnowflakeTypeEvolution,
 } from "./engine/finopsGuard.js";
@@ -312,6 +313,22 @@ console.log("\n--- TEST SUITE 9: Snowflake Type Evolution & Iceberg Manifest Blo
   assert(!ice.healthy && ice.bloatedCount === 1, "Detects 1 deleted-only parent manifest bloat entry");
   assert(ice.bloatedManifests[0] === "m1.avro", "Pinpoints stale deleted-only manifest m1.avro while keeping current snapshot m2.avro");
   assert(auditIcebergManifestList([{ manifest_path: "m3.avro", added_files_count: 2, existing_files_count: 0, added_snapshot_id: 102 }], 103).healthy, "Clean manifest list passes Iceberg bloat audit");
+}
+
+// -----------------------------------------------------------------------------
+// TEST SUITE 10: GCS HNS COEXISTING FILE/FOLDER PRECEDENCE RESOLVER
+// -----------------------------------------------------------------------------
+console.log("\n--- TEST SUITE 10: GCS HNS Coexisting File/Folder Precedence ---");
+{
+  const hns = auditGcsHnsCollisions([
+    { name: "bucket/run/a", type: "directory" },
+    { name: "bucket/run/a", type: "file", directory_marker: false },
+    { name: "bucket/run/b", type: "directory" },
+    { name: "bucket/run/b", type: "file", directory_marker: true },
+  ]);
+  assert(hns.collisionCount === 2, "Detects both coexisting object/folder paths on GCS HNS");
+  assert(hns.resolvedTypes["bucket/run/a"] === "file", "Prefers non-marker file over directory regardless of ls() ordering");
+  assert(hns.resolvedTypes["bucket/run/b"] === "directory", "Resolves directory-marker placeholder to directory");
 }
 
 console.log("\n================================================================================");
