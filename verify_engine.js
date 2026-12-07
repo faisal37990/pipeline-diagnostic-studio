@@ -16,6 +16,7 @@ import { maskStringPII, maskObjectPII } from "./engine/piiMasker.js";
 import {
   analyzeSqlFinops,
   auditAgentMemoryConflicts,
+  auditArrowFlightStragglerSkew,
   auditCodingAgentPatchDiff,
   auditComputerUseDprGrounding,
   auditCudaGemmWaveQuantization,
@@ -27,6 +28,7 @@ import {
   auditIcebergManifestList,
   auditKvCacheQuantization,
   auditLongContextNeedle,
+  auditLoraQloraVramAndRank,
   auditMcpOAuth21,
   auditMoeRouting,
   auditMultiStageDockerfile,
@@ -619,6 +621,20 @@ console.log("\n--- TEST SUITE 20: Coding-Agent Patch Hygiene & Real-Time Voice A
   const slowVoice = auditVoiceAgentEModelMos({ vadMs: 300, asrMs: 250, llmTtftMs: 420, ttsTtfbMs: 210, networkRttMs: 380, packetLossPct: 5.0 });
   assert(fastVoice.withinConversationalSlo === true && fastVoice.mos > 4.0, "Native S2S voice turn passes <800 ms E2E and MOS > 4.0 SLO");
   assert(slowVoice.withinConversationalSlo === false && slowVoice.mos < 3.4, "High-latency lossy voice cascade fails conversational MOS SLO");
+}
+
+// -----------------------------------------------------------------------------
+console.log("\n--- TEST SUITE 21: LoRA/QLoRA NF4 VRAM & Arrow Flight SQL Straggler Guard ---");
+{
+  const qloraOk = auditLoraQloraVramAndRank({ mode: "qlora_nf4", gpuVramGb: 24, rank: 128, alpha: 16, useRslora: true });
+  const r128Collapse = auditLoraQloraVramAndRank({ mode: "qlora_nf4", gpuVramGb: 24, rank: 128, alpha: 16, useRslora: false });
+  assert(qloraOk.fitsGpu === true && qloraOk.verdict === "PASS_WELL_CONDITIONED", "QLoRA NF4 with rsLoRA r=128 fits 24 GiB GPU and avoids scale collapse");
+  assert(r128Collapse.collapseRisk === true && r128Collapse.verdict === "WARN_HIGH_RANK_SCALE_COLLAPSE_USE_RSLORA", "Flags standard LoRA r=128 alpha/r scale collapse");
+
+  const balancedFlight = auditArrowFlightStragglerSkew({ partitionBytesMb: [100, 100, 100, 100], workers: 4, recordBatchMb: 2.0 });
+  const skewedFlight = auditArrowFlightStragglerSkew({ partitionBytesMb: [50, 50, 50, 500], workers: 4, recordBatchMb: 2.0 });
+  assert(balancedFlight.verdict === "PASS_BALANCED_FLIGHT_STREAM" && balancedFlight.skewRatio === 1, "Approves balanced <4 MiB Arrow Flight SQL stream");
+  assert(skewedFlight.verdict === "WARN_STRAGGLER_SKEW" && skewedFlight.skewRatio > 2.5, "Flags LPT FlightEndpoint straggler skew");
 }
 
 console.log("\n================================================================================");

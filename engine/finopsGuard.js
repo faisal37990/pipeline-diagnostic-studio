@@ -710,3 +710,68 @@ export function auditVoiceAgentEModelMos({
     withinConversationalSlo: e2eTurnMs <= 800 && mos >= 3.8,
   };
 }
+
+// LoRA / QLoRA NF4 VRAM & rsLoRA high-rank collapse auditor (mirrors lorabench v1.1.0)
+export function auditLoraQloraVramAndRank({
+  totalParamsB = 8.03,
+  trainableParams = 41943040,
+  mode = "qlora_nf4",
+  gpuVramGb = 24.0,
+  rank = 16,
+  alpha = 16,
+  useRslora = false,
+} = {}) {
+  const params = totalParamsB * 1e9;
+  const gb = 1024 ** 3;
+  const totalVramGb = mode === "full_bf16"
+    ? (params * 16.0) / gb + 4.2
+    : mode === "lora_bf16"
+      ? (params * 2.0 + trainableParams * 16.0) / gb + 2.8
+      : (params * 0.5625 + trainableParams * 16.0) / gb + 2.4;
+  const scale = alpha / (useRslora ? Math.sqrt(rank) : rank);
+  const collapseRisk = !useRslora && rank >= 64 && scale < 0.25;
+  return {
+    mode,
+    totalVramGb: Number(totalVramGb.toFixed(2)),
+    fitsGpu: totalVramGb <= gpuVramGb,
+    scale: Number(scale.toFixed(4)),
+    collapseRisk,
+    verdict: totalVramGb > gpuVramGb
+      ? "OOM_EXCEEDS_GPU_VRAM"
+      : collapseRisk
+        ? "WARN_HIGH_RANK_SCALE_COLLAPSE_USE_RSLORA"
+        : "PASS_WELL_CONDITIONED",
+  };
+}
+
+// Apache Arrow Flight SQL parallel endpoint LPT straggler & gRPC batch guard (mirrors flightbench v1.1.0)
+export function auditArrowFlightStragglerSkew({
+  partitionBytesMb = [120, 120, 120, 480],
+  workers = 4,
+  recordBatchMb = 2.0,
+} = {}) {
+  const sorted = [...partitionBytesMb].sort((a, b) => b - a);
+  const loads = new Array(Math.max(1, workers)).fill(0);
+  for (const sz of sorted) {
+    let minIdx = 0;
+    for (let i = 1; i < loads.length; i++) {
+      if (loads[i] < loads[minIdx]) minIdx = i;
+    }
+    loads[minIdx] += sz;
+  }
+  const maxLoad = Math.max(...loads);
+  const avgLoad = loads.reduce((a, b) => a + b, 0) / loads.length;
+  const skewRatio = Number((maxLoad / Math.max(avgLoad, 1e-6)).toFixed(3));
+  const grpcSafe = recordBatchMb < 4.0;
+  return {
+    maxWorkerMb: Number(maxLoad.toFixed(1)),
+    avgWorkerMb: Number(avgLoad.toFixed(1)),
+    skewRatio,
+    grpcSafe,
+    verdict: !grpcSafe
+      ? "FAIL_EXCEEDS_4MIB_GRPC_FRAME"
+      : skewRatio > 1.5
+        ? "WARN_STRAGGLER_SKEW"
+        : "PASS_BALANCED_FLIGHT_STREAM",
+  };
+}
