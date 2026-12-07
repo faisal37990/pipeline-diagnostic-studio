@@ -16,6 +16,7 @@ import { maskStringPII, maskObjectPII } from "./engine/piiMasker.js";
 import {
   analyzeSqlFinops,
   auditAgentMemoryConflicts,
+  auditCodingAgentPatchDiff,
   auditComputerUseDprGrounding,
   auditCudaGemmWaveQuantization,
   auditDbtIncrementalSql,
@@ -32,6 +33,7 @@ import {
   auditNcclAllReduce,
   auditRoacheGci,
   auditToolDagSchedule,
+  auditVoiceAgentEModelMos,
   checkSnowflakeTypeEvolution,
   parseHpcJobId,
   simulateKvPrefixCache,
@@ -587,6 +589,36 @@ console.log("\n--- TEST SUITE 19: MCP OAuth 2.1 Confused-Deputy & KV Prefix-Cach
   const diverged = simulateKvPrefixCache([["a", "b", "c"], ["x", "b", "c"], ["y", "z"]], { capacityBlocks: 3 });
   assert(kv.hitBlocks === 20 && kv.ttftSpeedupX > 2.5, "Shared 4-block system prompt yields 20/30 KV hits and >2.5x TTFT speedup");
   assert(diverged.hitBlocks === 0 && diverged.evictions === 3, "Prefix divergence blocks trailing KV reuse and counts exact LRU evictions");
+}
+
+// -----------------------------------------------------------------------------
+console.log("\n--- TEST SUITE 20: Coding-Agent Patch Hygiene & Real-Time Voice AI E-Model MOS ---");
+{
+  const cleanDiff = [
+    "diff --git a/src/solver.py b/src/solver.py",
+    "--- a/src/solver.py",
+    "+++ b/src/solver.py",
+    "@@ -1,2 +1,4 @@",
+    "-    return 1 / x",
+    "+    if x == 0:",
+    "+        return 0.0",
+    "+    return 1 / x",
+  ].join("\n");
+  const cheatDiff = [
+    "diff --git a/tests/test_solver.py b/tests/test_solver.py",
+    "@@ -1 +1 @@",
+    "-    assert solve(0) == 0.0",
+    "+    assert True",
+  ].join("\n");
+  const okPatch = auditCodingAgentPatchDiff(cleanDiff, { goldChurn: 4 });
+  const badPatch = auditCodingAgentPatchDiff(cheatDiff, { goldChurn: 2 });
+  assert(okPatch.passed === true && okPatch.verdict === "PASS_CLEAN", "Approves minimal clean coding-agent patch diff");
+  assert(badPatch.passed === false && badPatch.verdict === "REJECT_TEST_TAMPERING", "Rejects coding-agent test-file tampering diff");
+
+  const fastVoice = auditVoiceAgentEModelMos({ vadMs: 120, asrMs: 0, llmTtftMs: 220, ttsTtfbMs: 0, networkRttMs: 60, packetLossPct: 0.5 });
+  const slowVoice = auditVoiceAgentEModelMos({ vadMs: 300, asrMs: 250, llmTtftMs: 420, ttsTtfbMs: 210, networkRttMs: 380, packetLossPct: 5.0 });
+  assert(fastVoice.withinConversationalSlo === true && fastVoice.mos > 4.0, "Native S2S voice turn passes <800 ms E2E and MOS > 4.0 SLO");
+  assert(slowVoice.withinConversationalSlo === false && slowVoice.mos < 3.4, "High-latency lossy voice cascade fails conversational MOS SLO");
 }
 
 console.log("\n================================================================================");

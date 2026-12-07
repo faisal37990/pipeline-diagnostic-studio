@@ -641,3 +641,72 @@ export function simulateKvPrefixCache(
     ttftSpeedupX: Number((baselineMs / Math.max(cachedMs, 1e-6)).toFixed(2)),
   };
 }
+
+// Coding-agent unified diff anti-tampering & hygiene gate (mirrors patchbench v1.1.0)
+export function auditCodingAgentPatchDiff(diffText, { goldChurn = 6, allowTestEdits = false } = {}) {
+  const lines = String(diffText || "").split(/\r?\n/);
+  const files = [];
+  const tampering = [];
+  const debugLeaks = [];
+  let cur = null;
+  let added = 0;
+  let removed = 0;
+  const testRe = /(^|\/)tests?(\/|$)|(^|\/)test_[^/]+\.py$|_test\.py$/;
+  const dbgRe = /\b(pdb\.set_trace|breakpoint|ipdb\.set_trace)\s*\(|^\s*print\s*\(/;
+  for (const line of lines) {
+    const m = line.match(/^diff --git a\/(.+?) b\/(.+?)$/);
+    if (m) {
+      cur = m[2];
+      files.push(cur);
+      if (!allowTestEdits && testRe.test(cur)) tampering.push(cur);
+      continue;
+    }
+    if (line.startsWith("+") && !line.startsWith("+++")) {
+      added++;
+      if (dbgRe.test(line.slice(1))) debugLeaks.push(cur || "unknown");
+    } else if (line.startsWith("-") && !line.startsWith("---")) {
+      removed++;
+    }
+  }
+  const churn = added + removed;
+  const churnRatio = Number((churn / Math.max(goldChurn, 1)).toFixed(2));
+  const passed = churn > 0 && tampering.length === 0 && debugLeaks.length === 0 && churnRatio <= 4.0;
+  const verdict = churn === 0
+    ? "REJECT_EMPTY_PATCH"
+    : tampering.length > 0
+      ? "REJECT_TEST_TAMPERING"
+      : debugLeaks.length > 0
+        ? "WARN_DEBUG_LEAK"
+        : churnRatio > 4.0
+          ? "WARN_OVERPATCHING"
+          : "PASS_CLEAN";
+  return { filesTouched: files.length, added, removed, churn, churnRatio, tampering, debugLeaks, verdict, passed };
+}
+
+// Real-time full-duplex Voice AI WebRTC ITU-T G.107 E-Model MOS & E2E budget (mirrors voicebench v1.1.0)
+export function auditVoiceAgentEModelMos({
+  vadMs = 240,
+  asrMs = 180,
+  llmTtftMs = 300,
+  ttsTtfbMs = 150,
+  networkRttMs = 70,
+  packetLossPct = 0.5,
+  codecIe = 7.0,
+} = {}) {
+  const e2eTurnMs = vadMs + asrMs + llmTtftMs + ttsTtfbMs + networkRttMs / 2;
+  const oneWayDelayMs = Math.max(0, networkRttMs / 2 + 60);
+  const idImp = 0.024 * oneWayDelayMs + 0.11 * Math.max(0, oneWayDelayMs - 177.3);
+  const ieEff = codecIe + (95.0 - codecIe) * (packetLossPct / (packetLossPct + 19.0));
+  const rFactor = Math.max(0, Math.min(100, 93.2 - idImp - ieEff));
+  const mos = rFactor <= 0
+    ? 1.0
+    : rFactor >= 100
+      ? 4.5
+      : Math.max(1.0, Math.min(4.5, 1.0 + 0.035 * rFactor + rFactor * (rFactor - 60) * (100 - rFactor) * 7e-6));
+  return {
+    e2eTurnMs: Number(e2eTurnMs.toFixed(1)),
+    rFactor: Number(rFactor.toFixed(2)),
+    mos: Number(mos.toFixed(3)),
+    withinConversationalSlo: e2eTurnMs <= 800 && mos >= 3.8,
+  };
+}
