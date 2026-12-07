@@ -246,7 +246,7 @@ export function auditHivePartitionValues(rawValues) {
   };
 }
 
-// dbt incremental SQL idempotency & surrogate-key collision auditor (mirrors dbtverify)
+// dbt incremental SQL idempotency & surrogate-key collision auditor
 export function auditDbtIncrementalSql(sql) {
   const text = String(sql || "");
   const findings = [];
@@ -275,7 +275,7 @@ export function auditDbtIncrementalSql(sql) {
   };
 }
 
-// LLM Tool-Calling DAG critical-path & duplicate-call auditor (mirrors toolbench)
+// LLM Tool-Calling DAG critical-path & duplicate-call auditor
 export function auditToolDagSchedule(nodes, maxWorkers = 4) {
   const byId = new Map((nodes || []).map((n) => [n.id, n]));
   const rem = new Map((nodes || []).map((n) => [n.id, new Set(n.dependsOn || [])]));
@@ -358,7 +358,7 @@ export function translateFsspecToObjectStore(protocol, opts = {}) {
   throw new Error(`Unsupported object_store protocol: ${p}`);
 }
 
-// GPU KV-cache quantization & roofline decode auditor (mirrors kvbench)
+// GPU KV-cache quantization & roofline decode auditor
 export function auditKvCacheQuantization({ layers = 80, kvHeads = 8, headDim = 128, weightGbFp8 = 70, gpuHbmGb = 80, gpuBwGbS = 3350, tp = 4, ctx = 32768, batch = 32, precision = "fp8" } = {}) {
   const bpeMap = { fp16: 2.0, bf16: 2.0, fp8: 1.0, int8: 1.0 + 2 / 128, int4_g128: 0.5 + 4 / 128 };
   const bpe = bpeMap[precision];
@@ -376,7 +376,7 @@ export function auditKvCacheQuantization({ layers = 80, kvHeads = 8, headDim = 1
   };
 }
 
-// ASME V&V 20 Roache 3-grid convergence & Richardson extrapolation verifier (mirrors pdebench)
+// ASME V&V 20 Roache 3-grid convergence & Richardson extrapolation verifier
 export function auditRoacheGci({ fFine, fMedium, fCoarse, ratio = 2.0, safetyFactor = 1.25 }) {
   const e21 = fMedium - fFine;
   const e32 = fCoarse - fMedium;
@@ -395,7 +395,7 @@ export function auditRoacheGci({ fFine, fMedium, fCoarse, ratio = 2.0, safetyFac
   };
 }
 
-// CUDA Tensor Core GEMM roofline & CTA wave-quantization auditor (mirrors tcbench)
+// CUDA Tensor Core GEMM roofline & CTA wave-quantization auditor
 export function auditCudaGemmWaveQuantization({ m = 4096, n = 4096, k = 4096, tileM = 128, tileN = 128, smCount = 132, peakTflops = 1979.0, hbmBwGbS = 3350.0, bytesPerElem = 1.0 } = {}) {
   const flops = 2 * m * n * k;
   const bytes = (m * k + k * n + m * n) * bytesPerElem;
@@ -416,7 +416,7 @@ export function auditCudaGemmWaveQuantization({ m = 4096, n = 4096, k = 4096, ti
   };
 }
 
-// 3D distributed training ZeRO/FSDP memory & Interleaved 1F1B bubble auditor (mirrors parabench)
+// 3D distributed training ZeRO/FSDP memory & Interleaved 1F1B bubble auditor
 export function auditDistributed3dParallelism({ paramsBillions = 70, dp = 8, tp = 8, pp = 2, zeroStage = 3, gpuHbmGb = 80, microbatches = 32, virtualChunks = 4 } = {}) {
   const shard = (paramsBillions * 1e9) / (tp * pp);
   const gib = Math.pow(1024, 3);
@@ -435,7 +435,7 @@ export function auditDistributed3dParallelism({ paramsBillions = 70, dp = 8, tp 
   };
 }
 
-// Agentic memory temporal-superseding & contradiction-leak auditor (mirrors membench)
+// Agentic memory temporal-superseding & contradiction-leak auditor
 export function auditAgentMemoryConflicts(facts, retrievedByEntity) {
   const byId = new Map(facts.map((f) => [f.id, f]));
   const latest = new Map();
@@ -464,7 +464,7 @@ export function auditAgentMemoryConflicts(facts, retrievedByEntity) {
   };
 }
 
-// Mixture-of-Experts Zipf routing token-drop & Switch auxiliary loss auditor (mirrors moebench)
+// Mixture-of-Experts Zipf routing token-drop & Switch auxiliary loss auditor
 export function auditMoeRouting({ experts = 64, topK = 6, tokens = 4096, zipf = 0.8, capacityFactor = 1.25, alpha = 0.01 } = {}) {
   const ws = Array.from({ length: experts }, (_, i) => Math.pow(i + 1, -zipf));
   const wSum = ws.reduce((a, b) => a + b, 0);
@@ -487,7 +487,7 @@ export function auditMoeRouting({ experts = 64, topK = 6, tokens = 4096, zipf = 
   };
 }
 
-// Computer-use Retina DPR grounding mismatch auditor (mirrors guibench)
+// Computer-use Retina DPR grounding mismatch auditor
 export function auditComputerUseDprGrounding(predictions, targets, candidateDprs = [1.0, 1.25, 1.5, 2.0, 0.5]) {
   const n = targets.length;
   const hitCount = (dpr) =>
@@ -511,7 +511,7 @@ export function auditComputerUseDprGrounding(predictions, targets, candidateDprs
   };
 }
 
-// Flink bounded-out-of-orderness tumbling watermark & allowed-lateness auditor (mirrors streamops)
+// Flink bounded-out-of-orderness tumbling watermark & allowed-lateness auditor
 export function auditFlinkWatermarks(events, { windowSizeS = 60, maxOutOfOrdernessS = 10, allowedLatenessS = 15 } = {}) {
   const ordered = [...events].sort((a, b) => a.arrivalTs - b.arrivalTs || a.eventTs - b.eventTs);
   let wm = -Infinity, maxEv = -Infinity, onTime = 0, lateRecovered = 0, dropped = 0;
@@ -534,7 +534,7 @@ export function auditFlinkWatermarks(events, { windowSizeS = 60, maxOutOfOrderne
   };
 }
 
-// Long-context Lost-in-the-Middle & RULER effective context auditor (mirrors ctxbench)
+// Long-context Lost-in-the-Middle & RULER effective context auditor
 export function auditLongContextNeedle({ depthScores, lengthScores, claimedContext = 131072, passThreshold = 0.85 } = {}) {
   const edges = depthScores.filter(([d]) => d <= 0.2 || d >= 0.8).map(([, s]) => s);
   const mids = depthScores.filter(([d]) => d > 0.2 && d < 0.8).map(([, s]) => s);
@@ -556,7 +556,7 @@ export function auditLongContextNeedle({ depthScores, lengthScores, claimedConte
   };
 }
 
-// GPU NCCL Ring vs Double-Binary-Tree AllReduce & NVSwitch SHARP auditor (mirrors ncclbench)
+// GPU NCCL Ring vs Double-Binary-Tree AllReduce & NVSwitch SHARP auditor
 export function auditNcclAllReduce({ worldSize = 128, messageMb = 256, linkBwGbS = 50, alphaUs = 6 } = {}) {
   const msgGb = messageMb / 1024;
   const alpha = alphaUs * 1e-6;
@@ -576,7 +576,7 @@ export function auditNcclAllReduce({ worldSize = 128, messageMb = 256, linkBwGbS
   };
 }
 
-// MCP OAuth 2.1, RFC 8707 audience binding & confused-deputy auditor (mirrors mcpeval v1.3.0)
+// MCP OAuth 2.1, RFC 8707 audience binding & confused-deputy auditor
 export function auditMcpOAuth21(cfg = {}) {
   const findings = [];
   const uri = String(cfg.serverUri || "").replace(/\/+$/, "");
@@ -597,7 +597,7 @@ export function auditMcpOAuth21(cfg = {}) {
   };
 }
 
-// RadixAttention / Automatic Prefix Caching KV-block hit-rate & TTFT simulator (mirrors slobench v1.3.0)
+// RadixAttention / Automatic Prefix Caching KV-block hit-rate & TTFT simulator
 export function simulateKvPrefixCache(
   requests,
   { capacityBlocks = 128, tokensPerBlock = 16, prefillTokPerSec = 12000, lookupMsPerBlock = 0.02 } = {}
@@ -642,7 +642,7 @@ export function simulateKvPrefixCache(
   };
 }
 
-// Coding-agent unified diff anti-tampering & hygiene gate (mirrors patchbench v1.1.0)
+// Coding-agent unified diff anti-tampering & hygiene gate
 export function auditCodingAgentPatchDiff(diffText, { goldChurn = 6, allowTestEdits = false } = {}) {
   const lines = String(diffText || "").split(/\r?\n/);
   const files = [];
@@ -683,7 +683,7 @@ export function auditCodingAgentPatchDiff(diffText, { goldChurn = 6, allowTestEd
   return { filesTouched: files.length, added, removed, churn, churnRatio, tampering, debugLeaks, verdict, passed };
 }
 
-// Real-time full-duplex Voice AI WebRTC ITU-T G.107 E-Model MOS & E2E budget (mirrors voicebench v1.1.0)
+// Real-time full-duplex Voice AI WebRTC ITU-T G.107 E-Model MOS & E2E budget
 export function auditVoiceAgentEModelMos({
   vadMs = 240,
   asrMs = 180,
@@ -711,7 +711,7 @@ export function auditVoiceAgentEModelMos({
   };
 }
 
-// LoRA / QLoRA NF4 VRAM & rsLoRA high-rank collapse auditor (mirrors lorabench v1.1.0)
+// LoRA / QLoRA NF4 VRAM & rsLoRA high-rank collapse auditor
 export function auditLoraQloraVramAndRank({
   totalParamsB = 8.03,
   trainableParams = 41943040,
@@ -744,7 +744,7 @@ export function auditLoraQloraVramAndRank({
   };
 }
 
-// Apache Arrow Flight SQL parallel endpoint LPT straggler & gRPC batch guard (mirrors flightbench v1.1.0)
+// Apache Arrow Flight SQL parallel endpoint LPT straggler & gRPC batch guard
 export function auditArrowFlightStragglerSkew({
   partitionBytesMb = [120, 120, 120, 480],
   workers = 4,
@@ -776,7 +776,7 @@ export function auditArrowFlightStragglerSkew({
   };
 }
 
-// Multimodal VLM high-res tiling & 300-DPI document OCR legibility auditor (mirrors vlmbench v1.1.0)
+// Multimodal VLM high-res tiling & 300-DPI document OCR legibility auditor
 export function auditVlmImageTokensAndOcr({
   width = 2550,
   height = 3300,
@@ -816,7 +816,7 @@ export function auditVlmImageTokensAndOcr({
   };
 }
 
-// Apache Iceberg / Parquet split-block Bloom-filter NDV-drift auditor (mirrors puffinbench v1.1.0)
+// Apache Iceberg / Parquet split-block Bloom-filter NDV-drift auditor
 export function auditIcebergBloomDrift({
   expectedNdv = 50000,
   actualNdv = 50000,
