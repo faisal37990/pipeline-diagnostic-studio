@@ -775,3 +775,62 @@ export function auditArrowFlightStragglerSkew({
         : "PASS_BALANCED_FLIGHT_STREAM",
   };
 }
+
+// Multimodal VLM high-res tiling & 300-DPI document OCR legibility auditor (mirrors vlmbench v1.1.0)
+export function auditVlmImageTokensAndOcr({
+  width = 2550,
+  height = 3300,
+  sourceDpi = 300,
+  fontPt = 8,
+  provider = "openai_high",
+} = {}) {
+  let pw = width;
+  let ph = height;
+  let tokens = 85;
+  if (provider === "openai_high") {
+    let w = width;
+    let h = height;
+    if (Math.max(w, h) > 2048) { const s = 2048 / Math.max(w, h); w *= s; h *= s; }
+    if (Math.min(w, h) > 768) { const s = 768 / Math.min(w, h); w *= s; h *= s; }
+    pw = Math.round(w);
+    ph = Math.round(h);
+    tokens = 85 + 170 * Math.ceil(pw / 512) * Math.ceil(ph / 512);
+  } else {
+    let w = width;
+    let h = height;
+    if (Math.max(w, h) > 1568) { const s = 1568 / Math.max(w, h); w *= s; h *= s; }
+    pw = Math.round(w);
+    ph = Math.round(h);
+    tokens = Math.ceil((pw * ph) / 750);
+  }
+  const downscale = Math.max(1, width / pw, height / ph);
+  const capHeightPx = Number(((0.72 * fontPt / 72) * (sourceDpi / downscale)).toFixed(2));
+  const legible = capHeightPx >= 10 && Math.max(width, height) / Math.min(width, height) <= 6;
+  return {
+    provider,
+    visualTokens: tokens,
+    downscaleFactor: Number(downscale.toFixed(2)),
+    capHeightPx,
+    legible,
+    verdict: legible ? "PASS_OCR_LEGIBLE" : "FAIL_TEXT_UNREADABLE_AFTER_VLM_DOWNSCALE",
+  };
+}
+
+// Apache Iceberg / Parquet split-block Bloom-filter NDV-drift auditor (mirrors puffinbench v1.1.0)
+export function auditIcebergBloomDrift({
+  expectedNdv = 50000,
+  actualNdv = 50000,
+  targetFpr = 0.01,
+} = {}) {
+  const ln2 = Math.LN2;
+  const bits = Math.ceil((-(expectedNdv * Math.log(targetFpr)) / (ln2 * ln2)) / 256) * 256;
+  const hashes = Math.max(1, Math.round((bits / expectedNdv) * ln2));
+  const realizedFpr = Math.pow(1 - Math.exp(-(hashes * actualNdv) / bits), hashes);
+  return {
+    filterKb: Number((bits / 8192).toFixed(2)),
+    hashes,
+    realizedFpr: Number(realizedFpr.toFixed(5)),
+    inflationX: Number((realizedFpr / targetFpr).toFixed(2)),
+    verdict: realizedFpr > 0.05 ? "FAIL_BLOOM_SATURATED_BY_NDV_DRIFT" : "PASS_BLOOM_WELL_SIZED",
+  };
+}
