@@ -25,6 +25,7 @@ import {
   auditFlinkWatermarks,
   auditGcsHnsCollisions,
   auditHivePartitionValues,
+  auditIcebergBloomDrift,
   auditIcebergManifestList,
   auditKvCacheQuantization,
   auditLongContextNeedle,
@@ -35,6 +36,7 @@ import {
   auditNcclAllReduce,
   auditRoacheGci,
   auditToolDagSchedule,
+  auditVlmImageTokensAndOcr,
   auditVoiceAgentEModelMos,
   checkSnowflakeTypeEvolution,
   parseHpcJobId,
@@ -635,6 +637,20 @@ console.log("\n--- TEST SUITE 21: LoRA/QLoRA NF4 VRAM & Arrow Flight SQL Straggl
   const skewedFlight = auditArrowFlightStragglerSkew({ partitionBytesMb: [50, 50, 50, 500], workers: 4, recordBatchMb: 2.0 });
   assert(balancedFlight.verdict === "PASS_BALANCED_FLIGHT_STREAM" && balancedFlight.skewRatio === 1, "Approves balanced <4 MiB Arrow Flight SQL stream");
   assert(skewedFlight.verdict === "WARN_STRAGGLER_SKEW" && skewedFlight.skewRatio > 2.5, "Flags LPT FlightEndpoint straggler skew");
+}
+
+// -----------------------------------------------------------------------------
+console.log("\n--- TEST SUITE 22: Multimodal VLM OCR Legibility & Iceberg Bloom Drift ---");
+{
+  const invOai = auditVlmImageTokensAndOcr({ width: 2550, height: 3300, sourceDpi: 300, fontPt: 8, provider: "openai_high" });
+  const okClaude = auditVlmImageTokensAndOcr({ width: 1200, height: 1500, sourceDpi: 180, fontPt: 12, provider: "claude_vision" });
+  assert(invOai.visualTokens === 765 && invOai.legible === false, "Flags 300-DPI 8pt invoice OCR collapse under OpenAI high-res downscale");
+  assert(okClaude.legible === true && okClaude.verdict === "PASS_OCR_LEGIBLE", "Approves legible Claude Vision document resolution");
+
+  const bloomOk = auditIcebergBloomDrift({ expectedNdv: 50000, actualNdv: 50000, targetFpr: 0.01 });
+  const bloomDrift = auditIcebergBloomDrift({ expectedNdv: 50000, actualNdv: 200000, targetFpr: 0.01 });
+  assert(bloomOk.verdict === "PASS_BLOOM_WELL_SIZED" && bloomOk.realizedFpr < 0.015, "Approves well-sized Parquet split-block Bloom filter");
+  assert(bloomDrift.verdict === "FAIL_BLOOM_SATURATED_BY_NDV_DRIFT" && bloomDrift.inflationX > 25, "Catches 4x NDV-drift Bloom filter saturation");
 }
 
 console.log("\n================================================================================");
